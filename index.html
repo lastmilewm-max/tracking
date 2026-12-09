@@ -3,8 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Rastreo OCR - Número de Pedido</title>
-    <!-- Librería Tesseract.js para OCR -->
+    <title>Rastreo OCR Optimizado - Número de Pedido</title>
     <script src='https://unpkg.com/tesseract.js@4.1.1/dist/tesseract.min.js'></script>
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -31,15 +30,50 @@
             width: 100%; padding: 12px; border: 2px solid #ddd; border-radius: 6px; font-size: 16px;
         }
         input:focus { outline: none; border-color: #667eea; }
+        input.detected { border-color: #4CAF50; background: #e8f5e9; font-weight: bold; }
         
         .camera-section {
             background: #f8f9fa; padding: 15px; border-radius: 8px; margin-bottom: 15px; text-align: center;
         }
         
-        /* Video y Canvas */
-        #cameraVideo {
-            width: 100%; max-height: 300px; border-radius: 8px; display: none; background: #000;
+        .video-container {
+            position: relative;
+            width: 100%;
+            display: none;
+            border-radius: 8px;
+            overflow: hidden;
+            background: #000;
         }
+        #cameraVideo {
+            width: 100%; max-height: 350px; display: block;
+        }
+        /* Guía de enfoque para el usuario */
+        .focus-guide {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 80%;
+            height: 30%;
+            border: 3px dashed #FFEB3B;
+            border-radius: 8px;
+            pointer-events: none;
+            box-shadow: 0 0 0 9999px rgba(0,0,0,0.3);
+        }
+        .focus-label {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -80px);
+            color: #FFEB3B;
+            font-size: 12px;
+            font-weight: bold;
+            text-shadow: 1px 1px 2px rgba(0,0,0,0.8);
+            background: rgba(0,0,0,0.5);
+            padding: 4px 8px;
+            border-radius: 4px;
+        }
+        
         #cameraPreview {
             width: 100%; max-height: 300px; border-radius: 8px; display: none; margin-top: 10px; border: 2px solid #667eea;
         }
@@ -62,6 +96,7 @@
         .status-msg.error { background: #ffebee; color: #c62828; }
         .status-msg.success { background: #c8e6c9; color: #2e7d32; }
         .status-msg.info { background: #e3f2fd; color: #1565c0; }
+        .status-msg.warning { background: #fff3e0; color: #e65100; }
         
         .ocr-progress {
             background: #f5f5f5; padding: 15px; border-radius: 6px; margin: 10px 0; display: none;
@@ -73,10 +108,29 @@
             height: 100%; background: linear-gradient(90deg, #667eea 0%, #764ba2 100%); width: 0%; transition: width 0.3s;
         }
         
+        .debug-info {
+            background: #f0f0f0; padding: 10px; border-radius: 6px; margin-top: 10px;
+            font-family: monospace; font-size: 11px; max-height: 120px; overflow-y: auto;
+            display: none; white-space: pre-wrap; color: #555;
+        }
+        
         .info-box {
             background: #e3f2fd; padding: 12px; border-radius: 6px; margin-top: 15px; font-size: 13px;
         }
         .info-box ul { margin-left: 20px; margin-top: 5px; }
+        .info-box li { margin-bottom: 4px; }
+        
+        .quality-indicator {
+            display: inline-block;
+            padding: 3px 8px;
+            border-radius: 4px;
+            font-size: 11px;
+            font-weight: bold;
+            margin-left: 8px;
+        }
+        .quality-high { background: #4CAF50; color: white; }
+        .quality-medium { background: #FF9800; color: white; }
+        .quality-low { background: #f44336; color: white; }
         
         @media (max-width: 480px) { .container { padding: 15px; } h1 { font-size: 1.2em; } }
     </style>
@@ -84,35 +138,38 @@
 <body>
     <div class="container">
         <h1>📦 Rastreo - Punto A</h1>
-        <p class="subtitle">Lectura automática de número de pedido (6...)</p>
+        <p class="subtitle">OCR Optimizado - Número de Pedido (6...)</p>
         
         <div id="statusMsg" class="status-msg"></div>
         
         <form id="trackingForm">
-            <!-- Campo 1: Determinante -->
             <div class="form-group">
                 <label for="determinante">Determinante (4 dígitos)*</label>
                 <input type="text" id="determinante" name="determinante" pattern="\d{4}" maxlength="4" required placeholder="Ej: 1234" inputmode="numeric">
             </div>
 
-            <!-- Campo 2: Número de Pedido (Leído por OCR) -->
             <div class="form-group">
-                <label for="ticket">Número de Pedido (Inicia con 6)*</label>
-                <input type="text" id="ticket" name="ticket" required placeholder="Se leerá automáticamente de la foto">
+                <label for="ticket">
+                    Número de Pedido (Inicia con 6)*
+                    <span id="qualityBadge"></span>
+                </label>
+                <input type="text" id="ticket" name="ticket" required placeholder="Se leerá automáticamente">
             </div>
 
-            <!-- Campo 3: Timestamp -->
             <div class="form-group">
                 <label>Fecha y Hora de Captura*</label>
                 <div class="timestamp" id="timestamp">Cargando...</div>
                 <input type="hidden" id="timestampInput" name="timestamp">
             </div>
 
-            <!-- Campo 4: Cámara -->
             <div class="camera-section">
                 <label>📷 Capturar Etiqueta*</label>
                 
-                <video id="cameraVideo" autoplay playsinline></video>
+                <div class="video-container" id="videoContainer">
+                    <video id="cameraVideo" autoplay playsinline></video>
+                    <div class="focus-guide"></div>
+                    <div class="focus-label">📍 Enfoca el número aquí</div>
+                </div>
                 <canvas id="canvas"></canvas>
                 <img id="cameraPreview" alt="Vista previa">
                 
@@ -124,14 +181,15 @@
                     📸 Capturar y Leer Número
                 </button>
                 
-                <!-- Barra de progreso OCR -->
                 <div class="ocr-progress" id="ocrProgress">
-                    <div>🔍 Analizando imagen...</div>
+                    <div>🔍 Analizando imagen (optimizado)...</div>
                     <div class="progress-bar">
                         <div class="progress-fill" id="progressFill"></div>
                     </div>
-                    <div id="ocrStatus" style="margin-top: 10px; font-size: 12px; color: #666;">Inicializando motor de lectura...</div>
+                    <div id="ocrStatus" style="margin-top: 10px; font-size: 12px; color: #666;">Inicializando...</div>
                 </div>
+                
+                <div class="debug-info" id="debugInfo"></div>
                 
                 <input type="hidden" id="fotoBase64" name="fotoBase64">
                 <input type="hidden" id="pedidoNumero" name="pedidoNumero">
@@ -143,20 +201,20 @@
         </form>
 
         <div class="info-box">
-            <strong>💡 Instrucciones:</strong>
+            <strong>💡 Tips para mejor lectura:</strong>
             <ul>
-                <li>Presiona "Activar Cámara"</li>
-                <li>Enfoca claramente el número que empieza con 6 sobre el código de barras</li>
-                <li>Presiona "Capturar y Leer Número"</li>
-                <li>El sistema extraerá automáticamente los dígitos</li>
-                <li>Verifica que el número sea correcto antes de guardar</li>
+                <li>📍 Coloca el número dentro del recuadro amarillo</li>
+                <li>💡 Buena iluminación, sin reflejos</li>
+                <li>📏 Distancia: 15-25 cm de la etiqueta</li>
+                <li>✋ Mantén el celular estable al capturar</li>
+                <li>🔍 Si falla, acerca más el número al centro</li>
             </ul>
         </div>
     </div>
 
     <script>
         // ============================================
-        // ⚠️ REEMPLAZA ESTA URL CON LA TUYA DE GOOGLE APPS SCRIPT
+        // ⚠️ REEMPLAZA ESTA URL CON LA TUYA
         // ============================================
         const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyh6WUwcz_iPsuG1cN5W1GUJYnddnRcycC_JjT9WcMIHFgjMlSjhYGwtbEaDAbCuc8/exec';
         // ============================================
@@ -165,7 +223,7 @@
         let timestampInterval;
         let capturedImageBase64 = '';
 
-        // Mostrar mensajes de estado
+        // ===== UTILIDADES =====
         function showStatus(message, type = 'info') {
             const statusDiv = document.getElementById('statusMsg');
             statusDiv.textContent = message;
@@ -174,7 +232,6 @@
             if (type === 'success') setTimeout(() => statusDiv.style.display = 'none', 4000);
         }
 
-        // Actualizar reloj
         function updateTimestamp() {
             const now = new Date();
             document.getElementById('timestamp').textContent = now.toLocaleString('es-MX', { hour12: false });
@@ -183,100 +240,271 @@
         timestampInterval = setInterval(updateTimestamp, 1000);
         updateTimestamp();
 
-        // 1. Activar Cámara
+        // ===== PRE-PROCESAMIENTO DE IMAGEN =====
+        // Esta es la clave para mejorar la precisión del OCR
+        function preprocessImage(imageData) {
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            canvas.width = imageData.width;
+            canvas.height = imageData.height;
+            ctx.putImageData(imageData, 0, 0);
+            
+            const width = canvas.width;
+            const height = canvas.height;
+            const imgData = ctx.getImageData(0, 0, width, height);
+            const data = imgData.data;
+            
+            // 1. Convertir a escala de grises + aumentar contraste
+            for (let i = 0; i < data.length; i += 4) {
+                const r = data[i];
+                const g = data[i + 1];
+                const b = data[i + 2];
+                
+                // Escala de grises (fórmula luminancia)
+                let gray = 0.299 * r + 0.587 * g + 0.114 * b;
+                
+                // Aumentar contraste (factor 1.5)
+                gray = ((gray - 128) * 1.5) + 128;
+                gray = Math.max(0, Math.min(255, gray));
+                
+                // 2. Binarización (umbral adaptativo simplificado)
+                // Si es más claro que 140, blanco puro; si no, negro puro
+                const threshold = 140;
+                const final = gray > threshold ? 255 : 0;
+                
+                data[i] = final;     // R
+                data[i + 1] = final; // G
+                data[i + 2] = final; // B
+                data[i + 3] = 255;   // Alpha
+            }
+            
+            ctx.putImageData(imgData, 0, 0);
+            return canvas;
+        }
+
+        // ===== RECORTAR ZONA CENTRAL =====
+        // Enfoca el OCR solo en la zona donde está el número
+        function cropCenterRegion(canvas, cropPercent = 0.5) {
+            const width = canvas.width;
+            const height = canvas.height;
+            const cropWidth = width * cropPercent;
+            const cropHeight = height * 0.35; // Zona horizontal delgada donde está el número
+            
+            const startX = (width - cropWidth) / 2;
+            const startY = (height - cropHeight) / 2 - (height * 0.1); // Ligeramente arriba del centro
+            
+            const cropped = document.createElement('canvas');
+            cropped.width = cropWidth;
+            cropped.height = cropHeight;
+            const ctx = cropped.getContext('2d');
+            ctx.drawImage(canvas, startX, startY, cropWidth, cropHeight, 0, 0, cropWidth, cropHeight);
+            
+            return cropped;
+        }
+
+        // ===== EXTRACCIÓN DEL NÚMERO =====
+        // Múltiples estrategias para encontrar el número que inicia con 6
+        function extractPedidoNumber(text) {
+            // Limpiar texto: quitar espacios, caracteres raros entre dígitos
+            const cleaned = text.replace(/[^0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+            
+            // Estrategia 1: Número de 13-16 dígitos que inicia con 6 (el más común)
+            const match1 = cleaned.match(/\b(6\d{12,15})\b/);
+            if (match1) return { number: match1[1], confidence: 'high' };
+            
+            // Estrategia 2: Número de 10-12 dígitos que inicia con 6
+            const match2 = cleaned.match(/\b(6\d{9,11})\b/);
+            if (match2) return { number: match2[1], confidence: 'medium' };
+            
+            // Estrategia 3: Cualquier número largo que inicie con 6 (más flexible)
+            const match3 = text.match(/6[0-9\s\-]{10,20}/);
+            if (match3) {
+                const digits = match3[0].replace(/[^0-9]/g, '');
+                if (digits.length >= 10) return { number: digits, confidence: 'low' };
+            }
+            
+            return null;
+        }
+
+        // ===== OCR CON TESSERACT =====
+        async function runOCR(imageBase64) {
+            const progressFill = document.getElementById('progressFill');
+            const ocrStatus = document.getElementById('ocrStatus');
+            const debugInfo = document.getElementById('debugInfo');
+            
+            // Cargar imagen en canvas
+            const img = new Image();
+            await new Promise((resolve, reject) => {
+                img.onload = resolve;
+                img.onerror = reject;
+                img.src = imageBase64;
+            });
+            
+            const sourceCanvas = document.createElement('canvas');
+            sourceCanvas.width = img.width;
+            sourceCanvas.height = img.height;
+            sourceCanvas.getContext('2d').drawImage(img, 0, 0);
+            
+            // Paso 1: Pre-procesar (escala de grises + binarización)
+            const processedCanvas = preprocessImage(sourceCanvas.getContext('2d').getImageData(0, 0, img.width, img.height));
+            
+            // Paso 2: Recortar zona central (donde está el número)
+            const croppedCanvas = cropCenterRegion(processedCanvas, 0.85);
+            
+            // Mostrar imagen procesada en debug
+            debugInfo.style.display = 'block';
+            debugInfo.textContent = '🔧 Imagen pre-procesada (binarizada)\n📐 Zona recortada: centro de la imagen\n\n';
+            
+            // Intento 1: Configuración optimizada para números
+            ocrStatus.textContent = 'Intento 1/2: Modo números puros...';
+            progressFill.style.width = '10%';
+            
+            let result = await Tesseract.recognize(croppedCanvas, 'eng', {
+                logger: m => {
+                    if (m.status === 'recognizing text') {
+                        const progress = 10 + Math.round(m.progress * 40);
+                        progressFill.style.width = progress + '%';
+                    }
+                },
+                tessedit_char_whitelist: '0123456789', // SOLO números
+                tessedit_pageseg_mode: '6', // Asume un bloque uniforme de texto
+                preserve_interword_spaces: '0'
+            });
+            
+            let text1 = result.data.text;
+            debugInfo.textContent += `📝 Texto intento 1:\n"${text1}"\n\n`;
+            
+            let extracted = extractPedidoNumber(text1);
+            
+            // Intento 2: Si falló, usar configuración alternativa
+            if (!extracted) {
+                ocrStatus.textContent = 'Intento 2/2: Modo texto completo...';
+                progressFill.style.width = '60%';
+                
+                // Usar imagen original sin recortar para segundo intento
+                const result2 = await Tesseract.recognize(processedCanvas, 'eng', {
+                    logger: m => {
+                        if (m.status === 'recognizing text') {
+                            const progress = 60 + Math.round(m.progress * 35);
+                            progressFill.style.width = progress + '%';
+                        }
+                    },
+                    tessedit_char_whitelist: '0123456789',
+                    tessedit_pageseg_mode: '11', // Texto disperso
+                    preserve_interword_spaces: '0'
+                });
+                
+                let text2 = result2.data.text;
+                debugInfo.textContent += `📝 Texto intento 2:\n"${text2}"\n\n`;
+                
+                extracted = extractPedidoNumber(text2);
+            }
+            
+            progressFill.style.width = '100%';
+            ocrStatus.textContent = '✅ Análisis completado';
+            
+            return extracted;
+        }
+
+        // ===== ACTIVAR CÁMARA =====
         document.getElementById('btnStartCamera').addEventListener('click', async () => {
             const btn = document.getElementById('btnStartCamera');
             const video = document.getElementById('cameraVideo');
             const preview = document.getElementById('cameraPreview');
             const btnCapture = document.getElementById('btnCapture');
+            const videoContainer = document.getElementById('videoContainer');
             
             try {
                 videoStream = await navigator.mediaDevices.getUserMedia({ 
-                    video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } 
+                    video: { 
+                        facingMode: 'environment', 
+                        width: { ideal: 1920 }, // Mayor resolución = mejor OCR
+                        height: { ideal: 1080 }
+                    } 
                 });
                 video.srcObject = videoStream;
-                video.style.display = 'block';
+                videoContainer.style.display = 'block';
                 preview.style.display = 'none';
                 
                 btn.style.display = 'none';
                 btnCapture.style.display = 'block';
-                showStatus('📷 Cámara activa. Enfoca el número y captura.', 'success');
+                showStatus('📷 Cámara activa. Coloca el número en el recuadro amarillo.', 'success');
             } catch (err) {
                 showStatus('❌ Error de cámara: ' + err.message, 'error');
             }
         });
 
-        // 2. Capturar Foto y Procesar OCR
+        // ===== CAPTURAR Y PROCESAR =====
         document.getElementById('btnCapture').addEventListener('click', async () => {
             const video = document.getElementById('cameraVideo');
             const canvas = document.getElementById('canvas');
             const preview = document.getElementById('cameraPreview');
             const btnCapture = document.getElementById('btnCapture');
             const ocrProgress = document.getElementById('ocrProgress');
-            const progressFill = document.getElementById('progressFill');
-            const ocrStatus = document.getElementById('ocrStatus');
+            const videoContainer = document.getElementById('videoContainer');
+            const ticketInput = document.getElementById('ticket');
+            const qualityBadge = document.getElementById('qualityBadge');
             
             if (!videoStream) return showStatus('❌ Activa la cámara primero', 'error');
             
-            // Capturar frame
+            // Capturar frame a alta resolución
             canvas.width = video.videoWidth;
             canvas.height = video.videoHeight;
             canvas.getContext('2d').drawImage(video, 0, 0);
             
-            // Comprimir imagen para envío rápido
-            capturedImageBase64 = canvas.toDataURL('image/jpeg', 0.7);
+            // Guardar imagen comprimida para enviar a Google Drive
+            capturedImageBase64 = canvas.toDataURL('image/jpeg', 0.8);
             document.getElementById('fotoBase64').value = capturedImageBase64;
             
-            // Mostrar preview y detener video
+            // Mostrar preview
             preview.src = capturedImageBase64;
             preview.style.display = 'block';
-            video.style.display = 'none';
+            videoContainer.style.display = 'none';
+            
+            // Detener cámara
             videoStream.getTracks().forEach(t => t.stop());
             videoStream = null;
             
             btnCapture.style.display = 'none';
-            document.getElementById('btnStartCamera').style.display = 'none';
+            document.getElementById('btnStartCamera').style.display = 'block';
+            document.getElementById('btnStartCamera').textContent = '📷 Reintentar Captura';
             
-            // Iniciar OCR
+            // Ejecutar OCR optimizado
             ocrProgress.style.display = 'block';
+            ticketInput.classList.remove('detected');
+            qualityBadge.innerHTML = '';
             
             try {
-                const result = await Tesseract.recognize(capturedImageBase64, 'eng', {
-                    logger: m => {
-                        if (m.status === 'recognizing text') {
-                            progressFill.style.width = Math.round(m.progress * 100) + '%';
-                            ocrStatus.textContent = `Leyendo números... ${Math.round(m.progress * 100)}%`;
-                        } else {
-                            ocrStatus.textContent = m.status;
-                        }
-                    }
-                });
+                const extracted = await runOCR(capturedImageBase64);
                 
-                const text = result.data.text;
-                console.log('Texto detectado:', text);
-                
-                // LÓGICA CLAVE: Buscar número que inicia con 6 y tiene entre 10 y 20 dígitos
-                // Esto filtra fechas, horas y otros textos cortos
-                const match = text.match(/\b(6\d{9,19})\b/);
-                
-                if (match && match[1]) {
-                    const numeroPedido = match[1];
-                    document.getElementById('ticket').value = numeroPedido;
-                    document.getElementById('pedidoNumero').value = numeroPedido;
-                    showStatus(`✅ Número detectado: ${numeroPedido}`, 'success');
+                if (extracted) {
+                    ticketInput.value = extracted.number;
+                    document.getElementById('pedidoNumero').value = extracted.number;
+                    
+                    // Mostrar indicador de calidad
+                    const qualityLabels = {
+                        'high': '<span class="quality-indicator quality-high">✓ Alta confianza</span>',
+                        'medium': '<span class="quality-indicator quality-medium">⚠ Media confianza</span>',
+                        'low': '<span class="quality-indicator quality-low">⚡ Baja - Verificar</span>'
+                    };
+                    qualityBadge.innerHTML = qualityLabels[extracted.confidence] || '';
+                    
+                    ticketInput.classList.add('detected');
+                    showStatus(`✅ Número detectado: ${extracted.number}`, 'success');
+                    
+                    if (navigator.vibrate) navigator.vibrate(150);
                 } else {
-                    showStatus('⚠️ No se leyó un número válido (inicia con 6). Inténtalo de nuevo o escríbelo.', 'error');
-                    document.getElementById('ticket').focus();
+                    showStatus('⚠️ No se detectó número válido. Intenta de nuevo con mejor enfoque.', 'warning');
+                    ticketInput.focus();
                 }
-                
             } catch (error) {
-                showStatus('❌ Error en lectura: ' + error.message, 'error');
+                showStatus('❌ Error en OCR: ' + error.message, 'error');
             } finally {
-                ocrProgress.style.display = 'none';
+                setTimeout(() => { ocrProgress.style.display = 'none'; }, 1500);
             }
         });
 
-        // 3. Guardar Registro
+        // ===== GUARDAR REGISTRO =====
         document.getElementById('trackingForm').addEventListener('submit', async (e) => {
             e.preventDefault();
             
@@ -306,12 +534,15 @@
                 
                 showStatus('✅ Guardado exitosamente', 'success');
                 
-                // Reset rápido manteniendo determinante
+                // Reset manteniendo determinante
                 const det = document.getElementById('determinante').value;
                 document.getElementById('trackingForm').reset();
                 document.getElementById('determinante').value = det;
                 document.getElementById('cameraPreview').style.display = 'none';
-                document.getElementById('btnStartCamera').style.display = 'block';
+                document.getElementById('debugInfo').style.display = 'none';
+                document.getElementById('ticket').classList.remove('detected');
+                document.getElementById('qualityBadge').innerHTML = '';
+                document.getElementById('btnStartCamera').textContent = '📷 Activar Cámara';
                 updateTimestamp();
                 
                 setTimeout(() => { btn.textContent = originalText; btn.disabled = false; }, 2000);
